@@ -1,0 +1,51 @@
+# IndexNow — her push'ta site yayina ciktiktan sonra sitemap'teki tum URL'leri
+# Bing, Yandex, Seznam, Naver vb. IndexNow arama motorlarina bildirir.
+name: IndexNow
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: indexnow
+  cancel-in-progress: true
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Yayini bekle ve sitemap URL'lerini IndexNow'a gonder
+        run: |
+          python3 - <<'PY'
+          import glob, json, re, time, urllib.parse, urllib.request
+          key = sorted(f[:-4] for f in glob.glob("*.txt") if re.fullmatch(r"[0-9a-f]{32}\.txt", f))[0]
+          urls = re.findall(r"<loc>\s*(.*?)\s*</loc>", open("sitemap.xml", encoding="utf-8").read())
+          host = urllib.parse.urlparse(urls[0]).netloc
+          loc = f"https://{host}/{key}.txt"
+          time.sleep(60)  # yayinin tamamlanmasi icin
+          for i in range(20):
+              try:
+                  if urllib.request.urlopen(loc, timeout=15).read().decode().strip() == key:
+                      break
+              except Exception:
+                  pass
+              print(f"Anahtar dosyasi henuz yayinda degil, bekleniyor ({i + 1}/20)...")
+              time.sleep(15)
+          else:
+              raise SystemExit(f"::error::{loc} erisilemiyor")
+          payload = {"host": host, "key": key, "keyLocation": loc, "urlList": urls}
+          req = urllib.request.Request(
+              "https://api.indexnow.org/indexnow",
+              data=json.dumps(payload).encode(),
+              headers={"Content-Type": "application/json; charset=utf-8"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=30) as r:
+              print(f"IndexNow yaniti: HTTP {r.status} - {len(urls)} URL gonderildi")
+          PY
